@@ -17,7 +17,12 @@ can reboot, flash.
   `telnet 172.16.42.1` shell
 - [ ] USB enumeration after warm reboot — UDC/role/typec/charger all correct
   (`RUN_STOP=1`, device mode) but the host sees no D+ pull-up until a
-  replug/hard reset (docs 5b)
+  replug/hard reset (docs 5b). Software fixes tried and failed: PHY LDO
+  power-cycle, MAX77865 MUIC switch, kexec reboot (docs 5c) → plan: PPPS
+  hub + `uhubctl`
+- [ ] kexec "resident Linux" loop — handoff works (88 B SWRESET payload
+  runs), kernel/uniLoader payloads die right after `Bye!` (docs 5c,
+  `tools/kexec/`)
 - [ ] Debian rootfs on USERDATA — image ready (8 GiB, label `debian-root`);
   UFS finds `USERDATA` (`sda24`, 59.6 GiB), mount fails (stock F2FS, no rootfs)
 - [ ] WiFi firmware blobs — missing blob makes `brcmf_fw_crashed` a false alarm

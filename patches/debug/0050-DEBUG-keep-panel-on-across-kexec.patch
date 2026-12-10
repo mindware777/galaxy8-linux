@@ -1,0 +1,28 @@
+DEBUG: keep the S-Boot panel on across kexec
+
+Test only: skip the S6E3HA6 backlight shutdown hook (display off + sleep
+in) when kexec_in_progress. The KMS shutdown stays: it points DECON G0
+back at S-Boot's buffer at 0xcc000000, which the next kernel's simpledrm
+draws into, so the kexec-ed kernel's log is visible.
+---
+diff --git a/drivers/video/backlight/s6e3ha6-sboot-bl.c b/drivers/video/backlight/s6e3ha6-sboot-bl.c
+index 1f645fb43..28815bd90 100644
+--- a/drivers/video/backlight/s6e3ha6-sboot-bl.c
++++ b/drivers/video/backlight/s6e3ha6-sboot-bl.c
+@@ -19,6 +19,7 @@
+  * (drivers/video/fbdev/exynos/dpu/dsim_*.c and panel/s6e3ha6/).
+  */
+ 
++#include <linux/kexec.h>
+ #include <linux/backlight.h>
+ #include <linux/bits.h>
+ #include <linux/delay.h>
+@@ -314,7 +315,7 @@ static void s6e3ha6_bl_shutdown(struct platform_device *pdev)
+ {
+ 	struct s6e3ha6_bl *ctx = platform_get_drvdata(pdev);
+ 
+-	if (!ctx)
++	if (!ctx || kexec_in_progress)	/* DEBUG: panel stays on across kexec */
+ 		return;
+ 	guard(mutex)(&ctx->lock);
+ 	if (ctx->panel_on)

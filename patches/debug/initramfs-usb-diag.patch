@@ -1,0 +1,150 @@
+diff --git a/initramfs/init b/initramfs/init
+index aee3dd2..b793523 100755
+--- a/initramfs/init
++++ b/initramfs/init
+@@ -93,6 +93,33 @@ usb_gadget() {
+ 	fi
+ }
+ 
++# dwc3 registers that decide whether a host can see us: DCTL.RUN_STOP is the
++# D+ pull-up, DSTS.DEVCTRLHLT/CONNECT and GEVNTCOUNT tell the link state.
++dwc3_regs() { # <tag>
++	R=/sys/kernel/debug/usb/${UDC:-10c00000.usb}/regdump
++	if [ ! -r "$R" ]; then
++		echo "dwc3 $1: no $R"
++		return
++	fi
++	echo "dwc3 $1:"
++	grep -E '^(DCTL|DSTS|GCTL|DCFG|DEVTEN|GEVNTCOUNT\(0\)|GUSB2PHYCFG\(0\)) =' "$R"
++}
++
++usb_state() { # <tag>
++	echo "---- USB $1 ----"
++	if [ -z "$UDC" ]; then
++		echo "no UDC"
++		return
++	fi
++	echo "udc state=$(cat /sys/class/udc/$UDC/state 2>/dev/null) speed=$(cat /sys/class/udc/$UDC/current_speed 2>/dev/null)"
++	for r in /sys/class/usb_role/*/role; do
++		[ -e "$r" ] && echo "role $(basename "${r%/*}")=$(cat "$r")"
++	done
++	echo "typec data=$(cat /sys/class/typec/port0/data_role 2>/dev/null) power=$(cat /sys/class/typec/port0/power_role 2>/dev/null) op=$(cat /sys/class/typec/port0/power_operation_mode 2>/dev/null)"
++	grep -E '^(attached|func_state)' /sys/kernel/debug/s2mm005 2>/dev/null | head -2
++	dwc3_regs "$1"
++}
++
+ usb_report() {
+ 	echo "---- USB report ----"
+ 	echo "udc: ${UDC:-none} state: $(cat /sys/class/udc/$UDC/state 2>/dev/null)"
+@@ -104,8 +131,9 @@ usb_report() {
+ 	echo "phy driver: $(basename "$(readlink /sys/bus/platform/devices/10e00000.phy/driver)" 2>/dev/null)"
+ 	echo "dwc3 glue: $(basename "$(readlink /sys/bus/platform/devices/10c00000.usb/driver)" 2>/dev/null)"
+ 	cat /sys/kernel/debug/devices_deferred 2>/dev/null
+-	dmesg | grep -i -E 'dwc3|usbdrd|usbcon|phy|udc|gadget|usb' | tail -n 25
++	dmesg | grep -i -E 'dwc3|usbdrd|usbcon|phy|udc|gadget|usb' | tail -n 12
+ 	ip -4 addr show 2>/dev/null | grep inet
++	usb_state early
+ }
+ 
+ usb_gadget
+@@ -208,6 +236,100 @@ if [ -z "$L" ]; then
+ 	echo "!! Could not mount an SD card partition for logs. Block devices:"
+ 	ls -l /dev/mmcblk* 2>&1
+ 	echo "Staying in initramfs (logs on screen; shell via telnet 172.16.42.1, or USB serial if enabled)."
++
++	# Warm reboot with VBUS already on: the host sees no D+ pull-up although
++	# DCTL.RUN_STOP=1 (docs 5b). A dwc3 re-probe does not help; a cable replug
++	# or PMIC hard reset does. Try the software equivalent: power-cycle the USB
++	# PHY supplies S2MPS17 LDO6 (0x42) and LDO10 (0x47) through the APM
++	# (needs patches/debug/0042-DEBUG-acpm-debugfs-pmic-rw.patch).
++	# Only done if the host has not configured us within 10 s.
++	PM=/sys/kernel/debug/exynos-acpm/pmic
++	pmic_rd() { echo "1 $1" > $PM 2>/dev/null && cut -d' ' -f3 $PM; }
++	pmic_wr() { echo "1 $1 $2" > $PM 2>/dev/null || echo "pmic write $1=$2 failed"; }
++	usb_rebind() {
++		UDC=$(ls /sys/class/udc 2>/dev/null | head -n1)
++		# configfs keeps the UDC name and re-binds by itself when the UDC
++		# comes back, so the write may fail with EBUSY: check, don't trust it.
++		[ -n "$UDC" ] && echo "$UDC" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null
++		[ "$(cat /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null)" = "$UDC" ] || { echo "gadget not bound (UDC=${UDC:-none})"; return 1; }
++		sleep 1
++		IF=$(cat /sys/kernel/config/usb_gadget/g1/functions/ncm.usb0/ifname 2>/dev/null)
++		if [ -n "$IF" ]; then
++			ip addr add 172.16.42.1/24 dev $IF 2>/dev/null
++			ip link set $IF up
++			killall udhcpd telnetd 2>/dev/null
++			udhcpd /etc/udhcpd.conf 2>/dev/null
++			telnetd -l /bin/sh 2>/dev/null
++		fi
++	}
++	usb_wait_cfg() { # <seconds>
++		i=0
++		while [ $i -lt $1 ]; do
++			[ "$(cat /sys/class/udc/$UDC/state 2>/dev/null)" = configured ] && return 0
++			sleep 1; i=$((i+1))
++		done
++		return 1
++	}
++	ldo_cycle() { # <off seconds>
++		L6=$(pmic_rd 42); L10=$(pmic_rd 47)
++		echo "== LDO cycle off=$1 s: l6=$L6 l10=$L10"
++		[ -n "$L6" ] && [ -n "$L10" ] || { echo "no PMIC access ($PM)"; return 1; }
++		echo 10c00000.usb > /sys/bus/platform/drivers/dwc3/unbind 2>/dev/null && echo "dwc3 unbind ok"
++		# Clear the enable bits [7:6], keep the voltage selection.
++		pmic_wr 42 $(printf %x $((0x$L6 & 0x3f)))
++		pmic_wr 47 $(printf %x $((0x$L10 & 0x3f)))
++		echo "off: l6=$(pmic_rd 42) l10=$(pmic_rd 47)"
++		sleep $1
++		pmic_wr 42 $L6
++		pmic_wr 47 $L10
++		echo "on:  l6=$(pmic_rd 42) l10=$(pmic_rd 47)"
++		sleep 1
++		echo 10c00000.usb > /sys/bus/platform/drivers/dwc3/bind 2>/dev/null && echo "dwc3 bind ok"
++		sleep 1
++		usb_rebind
++		if usb_wait_cfg 10; then echo "LDO cycle off=$1 s: CONFIGURED"; return 0; fi
++		echo "LDO cycle off=$1 s: still $(cat /sys/class/udc/$UDC/state 2>/dev/null)"
++		return 1
++	}
++
++	echo "==== USB diag: MUIC switch + PHY LDO ===="
++	usb_state before
++	echo "charger online=$(cat /sys/class/power_supply/max77865-charger/online 2>/dev/null) status=$(cat /sys/class/power_supply/max77865-charger/status 2>/dev/null)"
++	# MAX77865 MUIC (I2C 0x25 next to the PMIC at 0x66, vendor map): its
++	# CTRL1 (0x0c) routes the connector D+/D- (COMN1SW[2:0], COMP2SW[5:3]:
++	# 0 open, 1 USB, 3 UART). Linux has no MUIC driver, so it keeps whatever
++	# S-Boot left. Dump it, then open/close the switch: the host sees the
++	# pull-up vanish and come back, like a data-line replug.
++	MB=; for d in /sys/bus/i2c/devices/*-0066; do [ -e "$d" ] && MB=${d##*/} && MB=${MB%-0066}; done
++	muic_rd() { i2cget -y $MB 0x25 $1 2>/dev/null; }
++	muic_dump() { # <tag>
++		line="muic $1:"
++		for r in 00 04 05 06 0a 0b 0c 0d 0e 16 17; do line="$line $r=$(muic_rd 0x$r | sed 's/0x//')"; done
++		echo "$line"
++	}
++	muic_try() {
++		[ -n "$MB" ] || { echo "muic: no max77865 i2c bus"; return 1; }
++		C1=$(muic_rd 0x0c)
++		[ -n "$C1" ] || { echo "muic: no answer at i2c-$MB 0x25"; return 1; }
++		muic_dump before
++		echo "== MUIC open 1 s, then USB (CTRL1 was $C1)"
++		i2cset -y $MB 0x25 0x0c $((C1 & 0xc0)) || echo "muic write failed"
++		sleep 1
++		i2cset -y $MB 0x25 0x0c $(((C1 & 0xc0) | 0x09))
++		muic_dump after
++		if usb_wait_cfg 10; then echo "MUIC toggle: CONFIGURED"; usb_rebind; return 0; fi
++		echo "MUIC toggle: still $(cat /sys/class/udc/$UDC/state 2>/dev/null)"
++		return 1
++	}
++	if usb_wait_cfg 10; then
++		echo "already configured, no MUIC/LDO action"
++		muic_dump good
++	else
++		muic_try || ldo_cycle 1
++	fi
++	sleep 3
++	usb_state after
++	dmesg | grep -iE 's2mm005|typec|role|dwc3|usbdrd|otg|reset' | tail -n 10
+ 	last=
+ 	while true; do
+ 		st=$(cat /sys/class/udc/$UDC/state 2>/dev/null)

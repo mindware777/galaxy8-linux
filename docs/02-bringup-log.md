@@ -251,8 +251,8 @@ USB 스택은 정상이다. warm reboot에서는 USB PHY 아날로그가 VBUS ed
    포트 VBUS를 소프트웨어로 cycle (가장 깔끔)
 2. **USB VBUS 릴레이/스위치** — 케이블 전원을 호스트 GPIO/릴레이로 차단
 3. **전원 버튼 릴레이** — PMIC 하드 리셋을 흉내
-4. uniLoader/PMU에서 매 부팅 시 USB PHY를 power-cycle(LDO6/LDO10 또는
-   PHY reset)하는 방법 — 성공하면 소프트웨어만으로 해결
+4. ~~uniLoader/PMU에서 매 부팅 시 USB PHY를 power-cycle(LDO6/LDO10 또는
+   PHY reset)하는 방법~~ — **효과 없음** (5c절)
 
 ### 진단 이미지/수집물
 
@@ -263,6 +263,86 @@ USB 스택은 정상이다. warm reboot에서는 USB PHY 아날로그가 VBUS ed
   (`out/`는 gitignore), 커널 패치는 건드리지 않았다.
 - 전체 로그: `/tmp/opencode/phone-dmesg.txt`, `phone-working.txt`,
   호스트 dmesg(`/tmp/opencode/host-dmesg-stuck.txt`)
+
+## 5c. warm reboot USB: 소프트웨어 복구 시도 (2026-12-10)
+
+5b의 "VBUS/PMIC 리셋 없이는 안 된다"를 소프트웨어로 우회하려는 실험.
+결론: **아래 방법 모두 warm reboot 후 USB를 살리지 못했다.**
+
+### PHY LDO power-cycle — 효과 없음
+
+- 디버그 패치 `0042-DEBUG-acpm-debugfs-pmic-rw`(Smig0l `patches/debug/`)로
+  APM 경유 S2MPS17 레지스터 쓰기 (`/sys/kernel/debug/exynos-acpm/pmic`).
+- LDO6(`0x42`, USB HS)·LDO10(`0x47`, USB SS)은 리눅스에 드라이버가 없고
+  **uniLoader**가 켠다(`patches/uniloader/0001`, before/after는 `/chosen`).
+- dwc3 unbind → enable 비트[7:6] clear → 1/3/10 s → 복원 → bind.
+  쓰기는 실제로 반영됨(`l6 f0→30→f0`, `l10 e4→24→e4`), 결과는 모두
+  `not attached`.
+- dwc3 재바인드 시 configfs가 gadget을 스스로 다시 붙이므로 `UDC` 쓰기의
+  `EBUSY`는 무해하다(`DCTL=0x80000000`).
+
+### MAX77865 MUIC 스위치 — 원인 아님
+
+- MUIC는 I2C `0x25`(PMIC `0x66`과 같은 버스, `i2c-2`)에서 응답, ID `0x65`.
+- warm reboot 상태: `04=02 05=41(VBUS, SDP) 0c=ff 0d=81(LowPwr)`.
+- CTRL1(`0x0c`) open(`c0`) → USB(`c9`) 토글: 효과 없음.
+- 정상 상태(replug 후)에서도 `0c=c9 0d=81`로 같고, **정상 상태에서 `0c=c0`
+  (open)을 써도 USB가 끊기지 않는다** → 이 레지스터는 USB-C D+/D- 경로에
+  없다.
+
+### 호스트 — 정상
+
+- 케이블을 뽑으면 포트 `1-2`가 즉시 사라진다. 호스트가 장치를 계속 들고
+  있던 경우는 폰이 D+ pull-up을 유지한 채 멈춘 상태였다.
+- 호스트 Type-C 포트 없음(`/sys/class/typec` 비어 있음) — 폰은 USB 2.0
+  버스(Bus 001)에 연결. C-to-C + PD Hard Reset/CC 분리로 VBUS를 끊는
+  방법은 이 환경에선 불가.
+
+### CPU hotplug
+
+- `cpu7/online=0`(PSCI CPU_OFF) 성공, `online=1` 실패
+  (`CPU7: failed to come online`). 실패한 CPU는 "stuck"으로 남아 이후
+  일반 kexec가 `EBUSY`(`Can't kexec: CPUs are stuck in the kernel`).
+
+### kexec ("상주 리눅스 + kexec" 구상) — 미완
+
+S-Boot를 거치지 않는 재부팅이면 USB가 유지되는지 보려는 실험. 도구는
+`tools/kexec/` (static nolibc `kx`, `swreset.S`, `wrap-uniloader.py`).
+`CONFIG_KEXEC_FILE=y`, `CONFIG_KEXEC`(kexec_load)는 없음.
+
+| payload | 결과 |
+|---|---|
+| 같은 커널 Image (+`nosmp`, `initcall_debug`) | `Bye!` 후 무반응 (화면/USB/LED) |
+| uniLoader + arm64 Image 헤더 | `Bye!` 후 무반응, uniLoader fb 로그도 없음 |
+| 88 B `swreset.S` (PMU SWRESET) | **동작** — 폰 재부팅 (삼성 로고 없이) |
+
+- `Bye!` = arm64 `machine_kexec()`의 마지막 출력 → 이전 커널의 handoff와
+  CPU의 payload 진입은 정상. 큰 payload(커널/uniLoader)가 진입 직후 죽는다.
+- `KEXEC_FILE_DEBUG`: kernel `0xf1300000`(memsz 0x1870000), initrd
+  `0xf2b70000`, dtb `0xf2d00000` — `/proc/iomem`상 `ec000000-ffffffff
+  reserved` 안. 일반 부팅은 uniLoader `0x8008_0000`, 커널 `0x9000_0000`.
+- LED 마커 initramfs(빨강=init 진입): LED 꺼짐 → init 이전에 죽음으로
+  판단. 단 **이 LED가 물리적으로 켜지는지 아직 확인 못 함**.
+- 화면: 원래 백라이트 `.shutdown`이 패널을 끄므로 kexec 후 검게 보인다.
+  `patches/debug/0050-DEBUG-keep-panel-on-across-kexec.patch`로 패널을
+  유지하면 `Bye!` 화면이 그대로 남는다. KMS `.shutdown`까지 건너뛰면
+  DECON G0가 이전 커널의 CMA 버퍼를 계속 스캔해 새 커널 출력이 안 보인다.
+- 폰이 "꺼졌다"고 본 첫 시도들은 실제로는 화면만 꺼진 멈춤이었다.
+
+남은 가설과 다음 실험(재개 시):
+
+1. 배치/크기: `swreset`를 25 MB로 패딩해 커널과 같은 위치에서 실행되는지
+2. RAM/스택 쓰기, 캐시·MMU 켜기를 payload에 단계별 추가 (이분 탐색)
+3. `CONFIG_KEXEC=y`로 uniLoader를 `0x80080000`에 고정 로드 (`tools/kexec/kxl.c`)
+4. 그래도 안 되면 삼성 EL2(uH/RKP) 등 하위 펌웨어 제약 의심
+
+### 진단 이미지/수집물 (5c)
+
+- `out/images/diag-usb-ldo.img` — LDO power-cycle (+0042)
+- `out/images/diag-usb-muic.img` — MUIC 덤프/토글 + LDO (+0042)
+- `out/images/diag-kexec.img` / `diag-kexec2.img` — 0042 + 0050 (kexec 화면)
+- initramfs 진단 diff: `patches/debug/initramfs-usb-diag.patch`
+  (Smig0l `initramfs/init` 기준)
 
 ## 6. Debian rootfs 준비 (미플래시)
 
@@ -307,9 +387,9 @@ https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64
 
 1. ~~USB 확인~~ 완료 — replug/PMIC 하드 리셋 후 `configured`,
    `telnet 172.16.42.1` 셸로 전체 dmesg 수집 (5b절)
-2. **USB 자동 복구 방식 결정** — warm reboot 후 열거 실패를 호스트에서
-   해결: PPPS 지원 허브 + `uhubctl`, VBUS/전원 릴레이, 또는 uniLoader의
-   PHY power-cycle (5b절 "AI 루프 영향과 대책")
+2. **USB 자동 복구: 하드웨어로 결정** — 소프트웨어 시도(LDO, MUIC, kexec)는
+   모두 실패(5c절). PPPS 지원 허브 + `uhubctl` 우선, 대안은 VBUS/전원 릴레이.
+   kexec는 나중에 AI 루프 가속용으로 재개(5c절 "남은 가설")
 3. USERDATA 데이터 보존 여부 확인 → **Debian rootfs 플래시**
    (기존 Android 데이터 삭제 — 사용자 확인 필요)
 4. fstab/cloud-init/WiFi 펌웨어 정리 후 switch_root, ssh 확인
@@ -324,6 +404,9 @@ out/stockfw/g950n-boot.img                    G950N repack 템플릿
 out/images/first-boot.img                     첫 부팅 이미지 (37,380,384 B)
 out/images/diag-usb.img                       USB 진단 1 (regdump/role/typec)
 out/images/diag-usb2.img                      USB 진단 2 (+ dwc3 재프로브)
+out/images/diag-usb-ldo.img                   USB 진단 3 (PHY LDO cycle)
+out/images/diag-usb-muic.img                  USB 진단 4 (MUIC + LDO)
+out/images/diag-kexec2.img                    kexec 화면 유지 (현재 BOOT에 플래시됨)
 out/rootfs/rootfs.ext4                        Debian 13.8, 8 GiB, label debian-root
 out/reference/smig0l/                         참고 프로젝트 + 빌드 산출물
 ```
