@@ -28,7 +28,7 @@ can reboot, flash.
 - [x] Kernel v7.4-rc6 + Smig0l patches, BOOT written from Debian with
   `tools/flash-boot-ssh.sh` (no Download mode; replug after reboot)
 - [x] WiFi firmware (BCM4361 b0, stock blobs) + wpa_supplicant/iw, scan works
-- [ ] WiFi connection, apt over WiFi
+- [x] WiFi connection (wpa_supplicant + networkd DHCP), NTP, apt over WiFi
 - [ ] WDT/PMU auto-recovery loop — also needed to recover USB after a flashed
   (warm) boot
 

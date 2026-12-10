@@ -415,8 +415,13 @@ is-system-running` = `running`, failed unit 없음.
   libpcsclite1
 - 펌웨어 `13.38.64 (B0 Network/rsdb)` 로드, `wlp1s0` 스캔 동작.
   AER `CmpltAbrt` 경고 1회(복구 콜백 없음 메시지, 동작에는 영향 없음)
-- `60-wlan.network`(DHCP) 준비. 접속(SSID/암호, `wpa_supplicant@wlp1s0`)은
-  아직.
+- 접속: `wpa_passphrase`로 `/etc/wpa_supplicant/wpa_supplicant-wlp1s0.conf`
+  (PSK 해시만, 0600) + `wpa_supplicant@wlp1s0` enable + `60-wlan.network`
+  (DHCP) → 2.4 GHz AP 연결, DHCP 주소/기본 경로, 인터넷 동작.
+  `networkctl reload`가 필요했다(설정 추가 후 `unmanaged`).
+- `systemd-timesyncd` 동기화 OK, `apt-get update` OK.
+- cloud 이미지의 `linux-image-*-cloud-arm64`, grub/shim 패키지는 이 기기에서
+  쓰이지 않는다(제거 후보).
 
 ## 7. WiFi 상태
 
@@ -445,7 +450,7 @@ is-system-running` = `running`, failed unit 없음.
    kexec는 나중에 AI 루프 가속용으로 재개(5c절 "남은 가설")
 3. ~~Debian rootfs 플래시~~ 완료 (6b절)
 4. ~~fstab/cloud-init/WiFi 펌웨어, switch_root, ssh~~ 완료 (6b절) —
-   남은 것: WiFi 접속 → apt 업데이트, 시간 동기화
+   WiFi 접속, 시간 동기화, apt도 완료
 5. M1/M2: PMU INFORM·scratch, WDT 스파이크
 6. BOOT=known-good / RECOVERY=test 슬롯 + 자동 복구 루프
 
