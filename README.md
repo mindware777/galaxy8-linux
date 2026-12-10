@@ -12,10 +12,17 @@ can reboot, flash.
 - [x] mainline 7.4-rc5 + Smig0l patches build
 - [x] G950N stock `boot.img` repack (37.4 MB, fits the 40 MiB BOOT partition)
 - [x] heimdall BOOT flash and first boot — Linux logo/console on the panel
-- [ ] USB gadget (NCM/telnet) — no UDC yet; screen `USB report` pending
-- [ ] Debian rootfs on USERDATA — image ready (8 GiB, label `debian-root`)
-- [ ] WiFi firmware blobs
-- [ ] WDT/PMU auto-recovery loop
+- [x] USB gadget (NCM/telnet) — works after a cable replug or PMIC hard
+  reset: `1d6b:0104` @ 480 Mbps, `enx025338000002` = 172.16.42.2,
+  `telnet 172.16.42.1` shell
+- [ ] USB enumeration after warm reboot — UDC/role/typec/charger all correct
+  (`RUN_STOP=1`, device mode) but the host sees no D+ pull-up until a
+  replug/hard reset (docs 5b)
+- [ ] Debian rootfs on USERDATA — image ready (8 GiB, label `debian-root`);
+  UFS finds `USERDATA` (`sda24`, 59.6 GiB), mount fails (stock F2FS, no rootfs)
+- [ ] WiFi firmware blobs — missing blob makes `brcmf_fw_crashed` a false alarm
+- [ ] WDT/PMU auto-recovery loop — also needed to recover USB after a flashed
+  (warm) boot
 
 Full log: `docs/02-bringup-log.md`.
 
@@ -55,7 +62,10 @@ Non-goals: replacing S-Boot (not possible), full U-Boot port (unless the
 minimal loader proves insufficient).
 
 Fallback if a hung kernel still cannot be recovered in software: hardware
-key/power automation (servo/relay), added only if needed.
+key/power automation (servo/relay), added only if needed. The same hardware
+is the most reliable fix for the warm-reboot USB enumeration issue
+(`docs/02-bringup-log.md` 5b): a PPPS hub + `uhubctl`, a VBUS switch, or a
+power-key relay for a PMIC hard reset.
 
 ## Download mode / bootstrap
 

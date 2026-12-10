@@ -11,8 +11,8 @@ G950N(dreamlte)에 mainline Linux를 올린 첫 부팅까지의 기록.
 | G950N stock `boot.img` 템플릿 repack | ✅ 성공 (37,380,384 B) |
 | heimdall BOOT 플래시 | ✅ 성공 |
 | 첫 부팅 | ✅ 화면에 Linux 로고/커널 로그 출력 |
-| UFS rootfs 마운트 | ❌ 실패 — USERDATA에 Debian rootfs 아직 없음 (예상) |
-| USB gadget (NCM/telnet) | ❌ 미동작 — 조사 중 |
+| UFS rootfs 마운트 | ❌ 실패 — USERDATA(`sda24`)는 찾음; rootfs 아직 없음/F2FS 미지원 |
+| USB gadget (NCM/telnet) | ✅ 동작 — 단 warm reboot 직후엔 `not attached`; replug/PMIC 하드 리셋 후 `configured` (5b절) |
 | Debian rootfs 이미지 | ✅ 준비 완료 (8 GiB, 미플래시) |
 | WiFi | ⏳ 패치/설정 포함, 펌웨어 블롭 필요 |
 | WDT/PMU 자동 복구 루프 | ⏳ 미착수 |
@@ -120,18 +120,149 @@ heimdall flash --BOOT out/images/first-boot.img
 - uniLoader → mainline kernel 진입
 - 디스플레이/패널 콘솔 출력 (Smig0l 패널 KMS + backlight 패치)
 
-initramfs에서 확인된 것:
+initramfs에서 확인된 것 (2026-12-10 화면 사진의 `---- USB report ----` 기준):
 
-- **UFS root 실패**: `UFS mount failed` 계열 메시지. USERDATA에 아직
-  Debian rootfs와 `/etc/s8-ufs-root` 마커가 없으므로 예상된 결과다.
-  (UFS 드라이버가 파티션을 찾았다는 신호일 수 있음 — 정확한 메시지 확인 필요)
-- **USB gadget 없음**: 호스트 `lsusb`에 `1d6b:0104`가 나타나지 않고
-  `usb0` 인터페이스도 없다. initramfs는 UDC를 최대 10초 기다린 뒤
-  `usb: no UDC after 10 s`를 출력하고 넘어간다.
-  - 확인 필요: 화면의 `---- USB report ----`에서 `udc:`, `phy driver:`,
-    `dwc3 glue:`, deferred devices, dmesg usb 줄
+- **UFS `USERDATA` 발견, 마운트 실패**: `internal UFS: mount failed`.
+  initramfs의 `switch_to()`는 `find_part USERDATA`가 성공한 뒤에만 이
+  메시지를 출력한다. 전체 dmesg로 확인: UFS 59.6 GiB `sda`에
+  `sda1..sda24`가 잡히고 `USERDATA = sda24`. 마운트 실패는 USERDATA에
+  아직 Debian rootfs가 없고 stock이 F2FS인데 커널에 F2FS가 없어서다
+  (`exFAT-fs (sda24): invalid boot record signature` 시도 후 실패).
+- **USB gadget은 등록되고, 케이블을 꽂으면 정상 열거된다**:
+  - `udc: 10c00000.usb state: not attached` (warm reboot 직후)
+  - 하지만 케이블을 뽑았다 꽂으면 `state: configured`, 호스트에
+    `1d6b:0104`(480 Mbps)와 `enx025338000002`(172.16.42.2)가 나타나고
+    `telnet 172.16.42.1` 셸이 열린다.
+  - `s2mps17-l6ctrl before/after: 00000074 000000f4`
+  - `s2mps17-l10ctrl before/after: 0000004c 000000e4`
+  - `phy driver: exynos5_usb3drd_phy`, `dwc3 glue: dwc3`
+  - PHY: `USBCON version 0x00010000, registers shifted`,
+    `init done: CLKRST=001b0048 UTMI=00000660 LINKSYSTEM=000001c0 TEST=00000000`
+  - `device mode: UTMI=00000660 PARAM0=271de71a` — role switch 기본값이
+    peripheral로 잡혀 PHY가 device mode로 초기화됐다.
+  - `usb: gadget bound to 10c00000.usb, net if usb0, serial off`
+  - LINKSYSTEM `0x1c0` = FLADJ 0x20 + `FORCE_BVALID` + `FORCE_VBUSVALID`.
+  - **케이블은 부팅 내내 연결돼 있었다.** 그런데도 warm reboot 직후에는
+    호스트가 열거하지 못한다. 원인과 재현/복구 방법은 5b절에 정리했다.
+- **WiFi `brcmf_fw_crashed: Firmware has halted or crashed`는 오탐**:
+  initramfs에 `/lib/firmware`가 없어 `brcmfmac4361-pcie.bin` 요청이 실패한다.
+  `brcmf_alloc()`이 probe 중에 `bus_if->drvr`를 연결하므로,
+  `brcmf_pcie_setup()`의 fail 경로가 `brcmf_fw_crashed()`를 호출해 이
+  메시지를 출력한다. Debian rootfs에 펌웨어를 넣으면 사라진다.
+- `cfg80211: failed to load regulatory.db` (error -2)도 같은 이유다.
+- `gpio-keys` WARN은 7.4-rc5 코어의 `gpiolib.c:435 gpiochip_get_direction`
+  (`gpio_shared_proxy_get_direction` → `gpiochip_add_data`) 경고다.
+  `input1`은 정상 등록되어 버튼은 동작하고, 기능상 무해하다.
+- `brcmf_pcie_remove`의 `__flush_work` WARN도 펌웨어 없는 probe 실패
+  경로에서 나온 것으로, 같은 오탐 계열이다.
 - microSD가 없으므로 initramfs는 화면 로그 + (USB가 살아나면)
   `telnet 172.16.42.1` 상태로 머문다.
+
+## 5b. USB enumeration: warm reboot vs hard reset (2026-12-10)
+
+케이블을 **꽂은 채** warm reboot하면(`heimdall`의 `Rebooting device...`, 커널
+`reboot -f`) 호스트가 gadget을 열거하지 못한다. **케이블 replug** 또는
+**PMIC 하드 리셋(전원 버튼 10초)** 후에는 정상 동작한다. 소프트웨어 재초기화로는
+복구되지 않는다.
+
+### 실패 상태 실측
+
+dwc3 `regdump`와 PHY `devmem`으로 확인한 warm reboot 직후 값:
+
+```text
+DCTL            = 0x80000000   RUN_STOP=1 (D+ pull-up 요청됨)
+GCTL            = 0x30c12004   PRTCAP=2 (device)
+DCFG            = 0x000c0000
+DSTS            = 0x008e0001   FS, link state 3, SOFFN=0, DEVCTRLHLT=0
+DEVTEN          = 0x00000257
+GEVNTCOUNT(0)   = 0x00000000
+GUSB2PHYCFG(0)  = 0x40102500
+LINKSYSTEM      = 0x000001c0
+PHYUTMI         = 0x00000660
+PHYCLKRST       = 0x001b0048
+PHYPARAM0       = 0x271de71a
+PHYTEST         = 0x00000000
+```
+
+```text
+role 10c00000.usb-role-switch = device
+typec port0: data=device, power=sink, orientation=reverse (CC2)
+s2mm005: attached 1, power sink, data device, func_state pe 29
+max77865-charger: online=1, Charging
+```
+
+호스트 커널 로그:
+
+```text
+usb 1-2: USB disconnect, device number N     ← warm reboot 순간
+(그 뒤 새 connect / descriptor 에러 없음)
+```
+
+즉 **UDC·role·typec·s2mm005·충전기(VBUS)는 모두 정상**이고, 컨트롤러도
+device mode에서 RUN_STOP=1이다. 그런데도 호스트에는 D+ pull-up이 전기적으로
+나타나지 않는다.
+
+### 정상 상태(리플러그/하드 리셋 후)와 비교
+
+DCTL·UTMI(`0x660`)·role·typec은 실패 상태와 동일하다. PHY에서 달라지는 것은
+SS/클럭/링크 상태 비트뿐이다:
+
+```text
+LINKSYSTEM  bit27 (XHCI_VERSION_CONTROL)   0x08000000
+PHYCLKRST   bit31 (EN_UTMISUSPEND)         0x80000000
+PHYPARAM1   bit31 (PHY_RESET_SEL)          0x80000000
+PHYTEST     bit3  (POWERDOWN_SSP)          0x08
+LINKPORT    bit3                           0x08
+```
+
+정상 열거 시: `1d6b:0104` @ 480 Mbps, `enx025338000002` = 172.16.42.2,
+`telnet 172.16.42.1` 셸 동작. `UDC state = configured`, `current_speed =
+high-speed`.
+
+### 시도했지만 효과 없음
+
+- `soft_connect` disconnect/connect (DCTL `RUN_STOP` 토글)
+- PHY VBUS/pull-up 비트 devmem pulse
+  (`PHYUTMI` `VBUSVLDEXT|VBUSVLDEXTSEL`, `LINKSYSTEM` `FORCE_VBUSVALID`)
+- `dwc3` unbind/rebind (드라이버 재프로브 → `phy_exit/init` + `phy_power_on`):
+  warm reboot 상태에서는 여전히 호스트에 안 잡힘
+- 호스트 `usbreset`: 루트허브는 거부. 루트허브 `wHubCharacteristic = 0x000a`
+  = **per-port power switching 없음** → USB 클래스 요청으로 VBUS cycle 불가
+
+### 효과 있음
+
+- **케이블 replug** (VBUS off→on)
+- **PMIC 하드 리셋**: 전원 버튼 ~10초. 이때는 초기 gadget bind부터 열거되고
+  (호스트 Device 19), 진단용 dwc3 재프로브가 한 번 더 재열거한다(Device 20).
+
+### 해석
+
+USB 스택은 정상이다. warm reboot에서는 USB PHY 아날로그가 VBUS edge/PMU
+리셋 없이 이전 세션 상태를 유지해, `RUN_STOP=1`이어도 D+ pull-up이 실제
+핀에 나타나지 않는 것으로 보인다. 커널/드라이버 수준의 재초기화로는 해소되지
+않고, **VBUS를 실제로 끊거나 PMIC/PMU를 리셋**해야 한다.
+
+### AI 루프 영향과 대책
+
+플래시 후 warm reboot만으로는 USB가 죽으므로, 부팅 후 호스트가 제어 가능한
+하드 리셋 경로가 필요하다:
+
+1. **per-port power switching을 지원하는 USB 허브 + `uhubctl`** —
+   포트 VBUS를 소프트웨어로 cycle (가장 깔끔)
+2. **USB VBUS 릴레이/스위치** — 케이블 전원을 호스트 GPIO/릴레이로 차단
+3. **전원 버튼 릴레이** — PMIC 하드 리셋을 흉내
+4. uniLoader/PMU에서 매 부팅 시 USB PHY를 power-cycle(LDO6/LDO10 또는
+   PHY reset)하는 방법 — 성공하면 소프트웨어만으로 해결
+
+### 진단 이미지/수집물
+
+- `out/images/diag-usb.img` — initramfs에 dwc3 `regdump`(DCTL/DSTS/GCTL/
+  GEVNTCOUNT), role/typec/s2mm005/charger 상태, `soft_connect` cycle 추가
+- `out/images/diag-usb2.img` — 위에 dwc3 재프로브(phy power-cycle) 추가
+- initramfs 수정은 `out/reference/smig0l/initramfs/init`에만 있고
+  (`out/`는 gitignore), 커널 패치는 건드리지 않았다.
+- 전체 로그: `/tmp/opencode/phone-dmesg.txt`, `phone-working.txt`,
+  호스트 dmesg(`/tmp/opencode/host-dmesg-stuck.txt`)
 
 ## 6. Debian rootfs 준비 (미플래시)
 
@@ -168,13 +299,19 @@ https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64
   - `nvram.txt_*` → `brcmfmac4361-pcie.txt`
   - `bcmdhd_clm.blob` → `brcmfmac4361-pcie.clm_blob`
 - NVRAM 변형은 Android `/data/vendor/conn/.cid.info`로 결정하는 것이 정확하다.
+- initramfs에는 펌웨어가 없어서 위 `brcmf_fw_crashed` 오탐이 뜬다
+  (5절 참고). rootfs에 펌웨어를 설치하면 해결된다.
 - 블루투스는 미착수.
 
 ## 8. 다음 단계
 
-1. 화면의 USB report로 UDC/dwc3/PHY 상태 확인
-2. USB gadget이 살아나면 `telnet 172.16.42.1`로 dmesg/UFS 상태 수집
-3. USERDATA 데이터 보존 여부 확인 → Debian rootfs 플래시
+1. ~~USB 확인~~ 완료 — replug/PMIC 하드 리셋 후 `configured`,
+   `telnet 172.16.42.1` 셸로 전체 dmesg 수집 (5b절)
+2. **USB 자동 복구 방식 결정** — warm reboot 후 열거 실패를 호스트에서
+   해결: PPPS 지원 허브 + `uhubctl`, VBUS/전원 릴레이, 또는 uniLoader의
+   PHY power-cycle (5b절 "AI 루프 영향과 대책")
+3. USERDATA 데이터 보존 여부 확인 → **Debian rootfs 플래시**
+   (기존 Android 데이터 삭제 — 사용자 확인 필요)
 4. fstab/cloud-init/WiFi 펌웨어 정리 후 switch_root, ssh 확인
 5. M1/M2: PMU INFORM·scratch, WDT 스파이크
 6. BOOT=known-good / RECOVERY=test 슬롯 + 자동 복구 루프
@@ -185,6 +322,8 @@ https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64
 out/stockfw/G950N-SKC-G950NKSU5DZE1.zip       stock firmware
 out/stockfw/g950n-boot.img                    G950N repack 템플릿
 out/images/first-boot.img                     첫 부팅 이미지 (37,380,384 B)
+out/images/diag-usb.img                       USB 진단 1 (regdump/role/typec)
+out/images/diag-usb2.img                      USB 진단 2 (+ dwc3 재프로브)
 out/rootfs/rootfs.ext4                        Debian 13.8, 8 GiB, label debian-root
 out/reference/smig0l/                         참고 프로젝트 + 빌드 산출물
 ```
