@@ -7,6 +7,18 @@ Latest kernel + debian install on galaxy S8
 Make AI driven test environment (PC -> usb -> phone)
 can reboot, flash.
 
+## Current status (2026-12-10)
+
+- [x] mainline 7.4-rc5 + Smig0l patches build
+- [x] G950N stock `boot.img` repack (37.4 MB, fits the 40 MiB BOOT partition)
+- [x] heimdall BOOT flash and first boot — Linux logo/console on the panel
+- [ ] USB gadget (NCM/telnet) — no UDC yet; screen `USB report` pending
+- [ ] Debian rootfs on USERDATA — image ready (8 GiB, label `debian-root`)
+- [ ] WiFi firmware blobs
+- [ ] WDT/PMU auto-recovery loop
+
+Full log: `docs/02-bringup-log.md`.
+
 ## Bootloader goal
 
 AI-driven loop: PC builds → flashes → reboots → collects logs → decides,
@@ -60,6 +72,14 @@ key/power automation (servo/relay), added only if needed.
   the last-resort recovery.
 - PMU DumpGPR must be cleared before SWRESET or the reset can hang
   (WawaOS `exynos_dfd_reset_enable`); replicate those writes in the bootloader.
+
+## Docs
+
+- `docs/00-research-dreamlte-mainline.md` — upstream/reference survey, PIT,
+  stock `boot.img`/vendor DTB analysis
+- `docs/01-design-ai-test-loop.md` — approved BOOT=known-good /
+  RECOVERY=test-slot design
+- `docs/02-bringup-log.md` — 2026-12-10 build, flash and first-boot log
 
 ## Spec
 SM-G950N / Exynos 8895

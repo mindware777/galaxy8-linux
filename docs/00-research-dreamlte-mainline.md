@@ -321,9 +321,13 @@ CONFIG_RAMDISK_ENTRY=0x84000000
 1. ~~udev 권한 수정 → `heimdall print-pit`로 G950N 파티션 확인~~ **완료**
 2. ~~G950N stock firmware에서 `boot.img` 추출~~ **완료** (SKC DZE1,
    `out/stockfw/g950n-boot.img`)
-3. 베이스 선택(A/B/C) 확정
-4. 최소 부팅: mainline 7.4-rc6 + uniLoader + busybox initramfs → shell 확인
-5. Debian rootfs: SD 불가 → UFS(TWRP 또는 native Download mode)로 검증
+3. ~~베이스 선택(A/B/C) 확정~~ **완료** (Smig0l 7.4-rc5 + 패치,
+   2026-12-10)
+4. ~~최소 부팅~~ **진행 중** — mainline + uniLoader + initramfs로 패널
+   콘솔까지 성공 (2026-12-10). USB gadget/UFS root는 미해결.
+   상세: `docs/02-bringup-log.md`
+5. Debian rootfs: cloud image로 8 GiB 이미지 준비 완료 (`debian-root` 라벨),
+   USERDATA 플래시 대기
 6. AI-driven loop: BOOT=known-good 유지, RECOVERY=테스트 슬롯(shim+payload),
    WDT/PMU 상태 머신, 실패 시 자동 Download mode 복귀
    - PC orchestrator: detect → flash → reboot → log collect → test → report
