@@ -32,7 +32,7 @@ can reboot, flash.
 - [ ] WDT/PMU auto-recovery loop — also needed to recover USB after a flashed
   (warm) boot
 
-Full log: `docs/02-bringup-log.md`.
+Full log: `docs/02-bringup-log.md`. Patches: `patches/README.md`.
 
 ## Bootloader goal
 

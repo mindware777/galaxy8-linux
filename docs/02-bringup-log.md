@@ -271,7 +271,7 @@ USB 스택은 정상이다. warm reboot에서는 USB PHY 아날로그가 VBUS ed
 
 ### PHY LDO power-cycle — 효과 없음
 
-- 디버그 패치 `0042-DEBUG-acpm-debugfs-pmic-rw`(Smig0l `patches/debug/`)로
+- 디버그 패치 `0042-DEBUG-acpm-debugfs-pmic-rw`(`patches/smig0l/debug/`)로
   APM 경유 S2MPS17 레지스터 쓰기 (`/sys/kernel/debug/exynos-acpm/pmic`).
 - LDO6(`0x42`, USB HS)·LDO10(`0x47`, USB SS)은 리눅스에 드라이버가 없고
   **uniLoader**가 켠다(`patches/uniloader/0001`, before/after는 `/chosen`).
