@@ -23,9 +23,12 @@ can reboot, flash.
 - [ ] kexec "resident Linux" loop — handoff works (88 B SWRESET payload
   runs), kernel/uniLoader payloads die right after `Bye!` (docs 5c,
   `tools/kexec/`)
-- [ ] Debian rootfs on USERDATA — image ready (8 GiB, label `debian-root`);
-  UFS finds `USERDATA` (`sda24`, 59.6 GiB), mount fails (stock F2FS, no rootfs)
-- [ ] WiFi firmware blobs — missing blob makes `brcmf_fw_crashed` a false alarm
+- [x] Debian 13 on UFS `USERDATA` (`sda24`, ext4 54 GB) — written from the
+  initramfs over USB, `ssh root@172.16.42.1` (docs 6b)
+- [x] Kernel v7.4-rc6 + Smig0l patches, BOOT written from Debian with
+  `tools/flash-boot-ssh.sh` (no Download mode; replug after reboot)
+- [x] WiFi firmware (BCM4361 b0, stock blobs) + wpa_supplicant/iw, scan works
+- [ ] WiFi connection, apt over WiFi
 - [ ] WDT/PMU auto-recovery loop — also needed to recover USB after a flashed
   (warm) boot
 

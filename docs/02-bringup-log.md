@@ -365,6 +365,59 @@ https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64
 - WiFi 펌웨어 설치
 - USERDATA 플래시 (기존 Android 데이터 삭제 — 사용자 확인 필요)
 
+## 6b. Debian on UFS USERDATA + v7.4-rc6 (2026-12-10)
+
+**Download mode 없이** USB 케이블 replug만으로 진행했다.
+
+### rootfs 설치 (initramfs telnet 셸에서)
+
+1. 호스트: `rootfs.ext4` 복사본을 `e2fsck -f` → `resize2fs -M` → 1.5 GiB로
+   다시 늘림 → pigz (266 MB). `out/rootfs/userdata-work.ext4{,.gz}`
+2. 폰: `wget -O - http://172.16.42.2:8000/userdata.ext4.gz | gunzip |
+   dd of=/dev/sda24 bs=1M conv=fsync` — 1.5 GB를 20 s(76.7 MB/s).
+   읽기 SHA-256이 원본과 일치.
+3. 폰: `tools/debian/setup-userdata.sh /tmp/authorized_keys`
+   - fstab `LABEL=debian-root / ext4 ...,x-systemd.growfs` (첫 부팅 시
+     54 GB로 자동 확장), `/etc/s8-ufs-root` 마커
+   - cloud-init 비활성, unattended-upgrades 제거, hostname `dreamlte`
+   - `50-usb0.network`(172.16.42.1/24 + DHCP 서버)
+   - ssh: 호스트 키 생성 drop-in(`ssh-keygen -A`), 호스트 공개키 등록
+   - 콘솔 root 비밀번호는 `ROOTPW=`로 줄 때만 설정 (저장소에 두지 않음)
+4. `reboot -f` → replug → `ssh root@172.16.42.1`. Android 데이터는 삭제됨.
+
+결과: Debian 13 (trixie), `/dev/sda24` ext4 54 GB, `systemctl
+is-system-running` = `running`, failed unit 없음.
+
+### 커널: v7.4-rc6, Debian에서 BOOT에 직접 쓰기
+
+- Smig0l 참조 트리(`out/reference/smig0l/linux`, shallow)에 `v7.4-rc6`
+  (292ac9b69) fetch → checkout. 패치 0001–0047이 그대로 적용됨.
+- `build-all.sh`(디버그 패치 없음) → `repack.sh` → `out/images/boot-rc6.img`
+- `tools/flash-boot-ssh.sh out/images/boot-rc6.img --reboot`:
+  ssh로 전송 → `/dev/sda7`(BOOT, 40 MiB, Linux에서 rw)에 dd → readback
+  SHA-256 확인 → reboot. 재부팅 후 replug.
+- 이전 BOOT 백업: `out/images/boot-backup.bin` (= diag-kexec2.img)
+- 결과: `7.4.0-rc6`, CPU 8개, Debian `running`.
+
+**커널 교체 루프 = 빌드 → `flash-boot-ssh.sh` → replug.** 새 커널이
+부팅에 실패하면 download mode + heimdall로 이전 이미지를 다시 쓴다.
+
+### WiFi (BCM4361 b0)
+
+- 순정 `system.img`(sparse → 직접 만든 python simg2img) → debugfs로
+  `/vendor/etc/wifi` 추출 → `out/stockfw/wifi/wifi/` (비공개 blob, 커밋 금지)
+- brcmfmac: `BCM4361/3` = b0. Android 데이터가 지워져 `.cid.info`를 모르므로
+  Smig0l 폰과 같은 `nvram.txt_r02j_b0` + `bcmdhd_sta.bin_b0` 사용
+  (`install-wifi-firmware.sh`, `NVRAM=`)
+- `/usr/lib/firmware/brcm/`, `brcmfmac-bind.service`(부팅 시 재바인드)
+- cloud 이미지에 없던 패키지를 호스트에서 받아 `dpkg -i`
+  (`out/debs/`): wpasupplicant, iw, wireless-regdb, libnl-3/genl/route,
+  libpcsclite1
+- 펌웨어 `13.38.64 (B0 Network/rsdb)` 로드, `wlp1s0` 스캔 동작.
+  AER `CmpltAbrt` 경고 1회(복구 콜백 없음 메시지, 동작에는 영향 없음)
+- `60-wlan.network`(DHCP) 준비. 접속(SSID/암호, `wpa_supplicant@wlp1s0`)은
+  아직.
+
 ## 7. WiFi 상태
 
 - 순정 mainline에는 Exynos8895 PCIe host와 BCM4361 지원이 없다.
@@ -390,9 +443,9 @@ https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64
 2. **USB 자동 복구: 하드웨어로 결정** — 소프트웨어 시도(LDO, MUIC, kexec)는
    모두 실패(5c절). PPPS 지원 허브 + `uhubctl` 우선, 대안은 VBUS/전원 릴레이.
    kexec는 나중에 AI 루프 가속용으로 재개(5c절 "남은 가설")
-3. USERDATA 데이터 보존 여부 확인 → **Debian rootfs 플래시**
-   (기존 Android 데이터 삭제 — 사용자 확인 필요)
-4. fstab/cloud-init/WiFi 펌웨어 정리 후 switch_root, ssh 확인
+3. ~~Debian rootfs 플래시~~ 완료 (6b절)
+4. ~~fstab/cloud-init/WiFi 펌웨어, switch_root, ssh~~ 완료 (6b절) —
+   남은 것: WiFi 접속 → apt 업데이트, 시간 동기화
 5. M1/M2: PMU INFORM·scratch, WDT 스파이크
 6. BOOT=known-good / RECOVERY=test 슬롯 + 자동 복구 루프
 
