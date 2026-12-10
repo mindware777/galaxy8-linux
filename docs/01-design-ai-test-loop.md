@@ -76,6 +76,10 @@ RECOVERY (테스트 슬롯, 1회성)
 - **M3** shim(uniLoader fork)에 payload + 상태 머신 + WDT 통합.
 - **M4** conductor agent + PC orchestrator 루프 완성.
 - **M5** Debian rootfs를 UFS에 설치 (TWRP 또는 native Download mode).
+  rootfs는 debootstrap 대신 Debian 공식 cloud 이미지의 rootfs tar.xz를
+  사용한다 (`debian-13-genericcloud-arm64.tar.xz`). `fakeroot`로 root 소유권을
+  유지한 채 추출하고 `mkfs.ext4 -d`로 USERDATA 이미지를 만들어 heimdall로
+  플래시한다. cloud-init은 비활성화하고 자체 init/agent로 대체한다.
 
 ## 열린 질문
 
